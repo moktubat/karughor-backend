@@ -109,12 +109,12 @@ describe('POST /api/orders — logged-in checkout', () => {
 });
 
 describe('GET /api/orders/:id', () => {
-    it('KNOWN DEFECT CRIT-01: anyone without a token can read full order details (PII)', async () => {
+    // Was "KNOWN DEFECT CRIT-01: anyone without a token can read full order details" — fixed in CRIT-01.
+    it('requires authentication (no PII without a token)', async () => {
         const order = await insertOrder({ customer: { email: 'someone@example.test' } });
         const res = await request(app).get(`/api/orders/${order.id}`);
-        expect(res.status).toBe(200);
-        expect(res.body.data.order.customer.phone).toBeDefined();
-        expect(res.body.data.order.customer.address.street).toBeDefined();
+        expect(res.status).toBe(401);
+        expect(res.body.data).toBeUndefined();
     });
 });
 

@@ -7,7 +7,7 @@ import {
     updateOrderStatus,
     cancelOrderByUser,
 } from '../controllers/order.controller.js';
-import { authenticate } from '../middleware/auth.middleware.js';
+import { authenticate, authenticateUserOrAdmin } from '../middleware/auth.middleware.js';
 import { authenticateAdmin } from '../middleware/admin.middleware.js';
 import { validate } from '../middleware/validator.middleware.js';
 import { createOrderSchema } from '../middleware/order.validator.js';
@@ -31,7 +31,7 @@ router.patch('/:id/cancel', authenticate, cancelOrderByUser);
 // Admin status update via /:id/status (kept for backward compat with modal)
 router.patch('/:id/status', authenticateAdmin, updateOrderStatus);
 
-// Generic order lookup
-router.get('/:id', getOrderById);
+// Order details: owner or admin only (CRIT-01)
+router.get('/:id', authenticateUserOrAdmin, getOrderById);
 
 export default router;

@@ -136,16 +136,16 @@ export const createOrder = async (req: Request, res: Response, next: NextFunctio
     }
 };
 
+// CRIT-01: full order details (customer name, phone, email, address) are only
+// for the admin or the account that owns the order. Everyone else gets the same
+// 404 as for a missing order, so the response never confirms an order exists.
 export const getOrderById = async (req: Request, res: Response, next: NextFunction) => {
     try {
+        const admin = (req as any).admin;
+        const user = (req as any).user;
         const order = await Order.findById(req.params.id).populate('items.productId', 'name images');
-        if (!order) throw new ApiError(404, 'Order not found');
-        if (
-            (req as any).user &&
-            order.customer.userId?.toString() !== (req as any).user._id.toString()
-        ) {
-            throw new ApiError(403, 'Not authorized to view this order');
-        }
+        const isOwner = !!(user && order?.customer.userId && order.customer.userId.toString() === user._id.toString());
+        if (!order || (!admin && !isOwner)) throw new ApiError(404, 'Order not found');
         successResponse(res, { order });
     } catch (error) {
         next(error);
