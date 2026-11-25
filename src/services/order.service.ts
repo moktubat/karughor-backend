@@ -6,6 +6,7 @@ import { ApiError } from '../utils/ApiError.js';
 import { sendMail } from '../config/email.js';
 import { orderConfirmationTemplate } from '../utils/emailTemplates.js';
 import { reserveStock, restoreOrderStock, LineItem } from './inventory.service.js';
+import { priceOrder } from './pricing.js';
 
 /**
  * Order business logic (HIGH-04). Controllers only translate HTTP <-> these
@@ -60,6 +61,7 @@ export async function placeOrder(input: {
     let deliveryCharge = 0;
     let subtotal = 0;
     let total = 0;
+    let tax = 0;
     const order = await runInTransaction(async (session) => {
         const settings = await Settings.findOne().session(session);
         deliveryCharge =
@@ -67,9 +69,23 @@ export async function placeOrder(input: {
                 ? (settings?.insideDhakaCharge ?? 70)
                 : (settings?.outsideDhakaCharge ?? 120);
 
+        // HIGH-09 / D-8: COD is the only payment method, so COD off = store closed.
+        if (settings && settings.codEnabled === false) {
+            throw new ApiError(409, 'We are not taking orders right now. Please try again later.');
+        }
+
         lines = await reserveStock(items, session);
         subtotal = lines.reduce((sum, l) => sum + l.subtotal, 0);
-        total = subtotal + deliveryCharge;
+        const priced = priceOrder({ subtotal, deliveryCharge, taxPercentage: settings?.taxPercentage ?? 0 });
+        tax = priced.tax;
+        total = priced.total;
+
+        // HIGH-09: maximum cash-on-delivery amount (0 = no limit). Checked on the
+        // final total; the stock reserved above is rolled back with the transaction.
+        const maxCod = settings?.maxCodAmount ?? 0;
+        if (maxCod > 0 && total > maxCod) {
+            throw new ApiError(400, `Cash on delivery is available for orders up to ৳${maxCod}. Please reduce your order.`);
+        }
 
         const orderNumber = await nextOrderNumber(session);
         const [created] = await Order.create(
@@ -92,6 +108,8 @@ export async function placeOrder(input: {
                 items: lines,
                 subtotal,
                 deliveryCharge,
+                tax,
+                taxPercentage: settings?.taxPercentage ?? 0,
                 discount: 0,
                 total,
                 customerNotes: notes,
@@ -112,6 +130,7 @@ export async function placeOrder(input: {
                 items: lines.map((i) => ({ productName: i.productName, quantity: i.quantity, price: i.price, subtotal: i.subtotal })),
                 subtotal,
                 deliveryCharge,
+                tax,
                 total,
                 deliveryLocation: customer.address.deliveryLocation,
                 address: { street: customer.address.street, area: customer.address.area, city: customer.address.city },

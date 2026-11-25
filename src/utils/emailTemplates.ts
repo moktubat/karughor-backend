@@ -165,6 +165,7 @@ export interface OrderEmailData {
     }[];
     subtotal: number;
     deliveryCharge: number;
+    tax?: number;
     total: number;
     deliveryLocation: 'inside_dhaka' | 'outside_dhaka';
     address: {
@@ -178,7 +179,7 @@ export interface OrderEmailData {
 export const orderConfirmationTemplate = (data: OrderEmailData): string => {
     const {
         customerName, orderNumber, items, subtotal,
-        deliveryCharge, total, deliveryLocation, address, customerNotes
+        deliveryCharge, tax, total, deliveryLocation, address, customerNotes
     } = escapeDeep(data);
 
     const itemRows = items.map(item => `
@@ -244,6 +245,10 @@ export const orderConfirmationTemplate = (data: OrderEmailData): string => {
         <td style="padding:6px 0;color:${TEXT_MUTED};font-size:14px;">Delivery (${deliveryLabel})</td>
         <td style="padding:6px 0;color:${TEXT_DARK};font-size:14px;font-weight:600;text-align:right;">৳${deliveryCharge}</td>
       </tr>
+      ${tax ? `<tr>
+        <td style="padding:6px 0;color:${TEXT_MUTED};font-size:14px;">Tax</td>
+        <td style="padding:6px 0;color:${TEXT_DARK};font-size:14px;font-weight:600;text-align:right;">৳${tax}</td>
+      </tr>` : ''}
       <tr style="border-top:2px solid ${BORDER_COLOR};">
         <td style="padding:12px 0 0;color:${TEXT_DARK};font-size:16px;font-weight:700;">Total (COD)</td>
         <td style="padding:12px 0 0;color:${BRAND_COLOR};font-size:20px;font-weight:700;text-align:right;">৳${total}</td>

@@ -31,6 +31,9 @@ export interface IOrder extends Document {
     items: IOrderItem[];
     subtotal: number;
     deliveryCharge: number;
+    /** Tax amount in taka, rounded (HIGH-10). 0 for orders placed before tax existed. */
+    tax: number;
+    taxPercentage: number;
     discount: number;
     total: number;
     paymentMethod: 'COD';
@@ -81,6 +84,8 @@ const orderSchema: Schema<IOrder> = new mongoose.Schema({
     }],
     subtotal: { type: Number, required: true },
     deliveryCharge: { type: Number, required: true },
+    tax: { type: Number, default: 0, min: 0 },
+    taxPercentage: { type: Number, default: 0, min: 0, max: 100 },
     discount: { type: Number, default: 0 },
     total: { type: Number, required: true },
     paymentMethod: { type: String, enum: ['COD'], default: 'COD' },

@@ -170,6 +170,7 @@ export const trackOrder = async (req: Request, res: Response, next: NextFunction
                 })),
                 subtotal: o.subtotal,
                 deliveryCharge: o.deliveryCharge,
+                tax: o.tax ?? 0,
                 discount: o.discount,
                 total: o.total,
                 paymentMethod: o.paymentMethod,
