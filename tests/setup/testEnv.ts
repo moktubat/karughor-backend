@@ -39,6 +39,7 @@ vi.mock('../../src/config/cloudinary.js', () => ({
 // fileFilter and size limit are kept so upload validation is still exercised.
 vi.mock('../../src/config/multer.js', async () => {
     const multer = (await import('multer')).default;
+    const { ApiError } = await import('../../src/utils/ApiError.js');
     let n = 0;
     const storage: multer.StorageEngine = {
         _handleFile(_req, file, cb) {
@@ -57,7 +58,7 @@ vi.mock('../../src/config/multer.js', async () => {
     const fileFilter: multer.Options['fileFilter'] = (_req, file, cb) => {
         const allowed = /jpeg|jpg|png|gif|webp/;
         if (allowed.test(file.originalname.toLowerCase()) && allowed.test(file.mimetype)) cb(null, true);
-        else cb(new Error('Only image files are allowed'));
+        else cb(new ApiError(400, 'Only image files are allowed'));
     };
     return { upload: multer({ storage, limits: { fileSize: 5 * 1024 * 1024 }, fileFilter }) };
 });

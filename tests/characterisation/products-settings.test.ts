@@ -120,15 +120,17 @@ describe('Settings', () => {
 });
 
 describe('Error handling', () => {
-    it('KNOWN DEFECT MED-06: a malformed id returns 500 with the internal CastError message', async () => {
+    // Were "KNOWN DEFECT MED-06" (500 + internal CastError message / 500 for a
+    // bad token) — fixed in MED-06.
+    it('a malformed id returns 400 "Invalid ID"', async () => {
         const res = await request(app).get('/api/products/not-an-id');
-        expect(res.status).toBe(500);
-        expect(res.body.error.message).toMatch(/Cast to ObjectId failed/);
+        expect(res.status).toBe(400);
+        expect(res.body.error.message).toBe('Invalid ID');
     });
 
-    it('KNOWN DEFECT MED-06: an invalid token returns 500 instead of 401', async () => {
+    it('an invalid token returns 401', async () => {
         const res = await request(app).get('/api/users/profile').set('Authorization', 'Bearer not.a.jwt');
-        expect(res.status).toBe(500);
+        expect(res.status).toBe(401);
     });
 
     it('unknown routes return 404', async () => {
