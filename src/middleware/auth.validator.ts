@@ -22,3 +22,14 @@ export const adminLoginSchema = z.object({
     email: z.string().email('Invalid email'),
     password: z.string().min(1, 'Password is required')
 });
+
+// HIGH-03 / MED-03
+export const forgotPasswordSchema = z.object({
+    phone: z.string().trim().min(1, 'Phone is required').max(20),
+});
+
+export const resetPasswordSchema = z.object({
+    phone: z.string().trim().min(1, 'Phone is required').max(20),
+    otp: z.string().trim().regex(/^\d{6}$/,'Enter the 6-digit code'),
+    newPassword: z.string().min(6, 'Password must be at least 6 characters').max(72),
+});

@@ -84,9 +84,10 @@ describe('Forgot password', () => {
         expect(res.status).toBe(200);
     });
 
-    it('KNOWN DEFECT MED-03: reveals that a phone is registered but has no email', async () => {
+    // Was "KNOWN DEFECT MED-03: reveals that a phone is registered but has no email" — fixed in MED-03.
+    it('gives the same 200 for a registered phone without an email', async () => {
         const { user } = await createUser();
         const res = await request(app).post('/api/auth/forgot-password').send({ phone: user.phone });
-        expect(res.status).toBe(400);
+        expect(res.status).toBe(200);
     });
 });
