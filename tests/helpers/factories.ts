@@ -71,7 +71,7 @@ export async function insertOrder(fields: Record<string, any> = {}) {
     const n = next();
     const product = fields.product ?? (await createProduct());
     return Order.create({
-        orderNumber: `ORD-T${String(n).padStart(4, '0')}`,
+        orderNumber: `ORD-8${String(n).padStart(4, "0")}`, // same format as real numbers; 8xxxx never collides with the counter in tests
         customer: {
             name: 'Someone',
             phone: '01900000098',

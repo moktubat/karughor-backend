@@ -22,3 +22,10 @@ export const createOrderSchema = z.object({
     })).min(1, 'At least one item is required').max(100),
     notes: z.string().max(1000).optional()
 });
+
+// POST /orders/track (CRIT-01b): both the order number and the phone used at
+// checkout are required; neither alone reveals anything.
+export const trackOrderSchema = z.object({
+    orderNumber: z.string().trim().toUpperCase().regex(/^ORD-\d{5,10}$/, 'Enter the order number, e.g. ORD-00012'),
+    phone: z.string().trim().min(6, 'Enter the phone number used for the order').max(20).regex(/^[0-9+\-\s()]+$/, 'Invalid phone number'),
+});

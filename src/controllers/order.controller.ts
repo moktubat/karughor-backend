@@ -1,5 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import mongoose from 'mongoose';
+import { createHash, timingSafeEqual } from 'crypto';
+import { normalisePhone } from '../utils/phone.js';
 import Order from '../models/Order.model.js';
 import Product from '../models/Product.model.js';
 import Settings from '../models/Settings.model.js';
@@ -293,6 +295,63 @@ export const updateOrderStatus = async (req: Request, res: Response, next: NextF
 
         await order.save();
         successResponse(res, { order }, 'Order status updated');
+    } catch (error) {
+        next(error);
+    }
+};
+// ── Guest order tracking (CRIT-01b) ───────────────────────────────────────────
+
+const digest = (s: string) => createHash('sha256').update(s).digest();
+
+/**
+ * POST /orders/track { orderNumber, phone }
+ *
+ * Lets a guest check an order's progress without an account. Privacy rules:
+ * - both the order number AND the phone used at checkout must match;
+ * - unknown order, wrong phone, or no phone on record all return the SAME
+ *   404, so the endpoint cannot be used to discover order numbers or phones;
+ * - the response is a reduced view with NO personal data: no name, phone,
+ *   email, street/area/city, notes, account or order id. Full details stay
+ *   behind login (GET /orders/:id, owner or admin only).
+ * Rate limits: per IP and per order number (failed lookups) — see routes.
+ */
+export const trackOrder = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+        const { orderNumber, phone } = req.body as { orderNumber: string; phone: string };
+        const order = await Order.findOne({ orderNumber });
+
+        // Compare fixed-length digests in constant time; do the same work when
+        // the order does not exist.
+        const given = digest(normalisePhone(phone) ?? '');
+        const stored = digest(normalisePhone(order?.customer.phone) ?? '\u0000no-order');
+        const phoneMatches = timingSafeEqual(given, stored) && !!order;
+
+        res.set('Cache-Control', 'no-store');
+        if (!order || !phoneMatches) throw new ApiError(404, 'No order matches that order number and phone number');
+
+        const o = order.toObject() as any;
+        successResponse(res, {
+            order: {
+                orderNumber: o.orderNumber,
+                status: o.status,
+                placedAt: o.orderDate ?? o.createdAt,
+                statusHistory: (o.statusHistory ?? []).map((h: any) => ({ status: h.status, timestamp: h.timestamp })),
+                items: o.items.map((i: any) => ({
+                    productName: i.productName,
+                    productImage: i.productImage,
+                    quantity: i.quantity,
+                    price: i.price,
+                    subtotal: i.subtotal,
+                })),
+                subtotal: o.subtotal,
+                deliveryCharge: o.deliveryCharge,
+                discount: o.discount,
+                total: o.total,
+                paymentMethod: o.paymentMethod,
+                paymentStatus: o.paymentStatus,
+                deliveryLocation: o.customer?.address?.deliveryLocation,
+            },
+        });
     } catch (error) {
         next(error);
     }

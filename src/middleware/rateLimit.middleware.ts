@@ -98,3 +98,29 @@ export const resetPasswordAccountLimiter = rateLimit({
     keyGenerator: accountKey('reset', phoneFromBody),
     message: tooMany('Too many attempts. Please try again in an hour.'),
 });
+
+// ── Guest order tracking (CRIT-01b) ───────────────────────────────────────────
+
+// All tracking requests per IP: 20 / hour.
+export const trackOrderIpLimiter = rateLimit({
+    ...common,
+    windowMs: 60 * 60 * 1000,
+    max: 20,
+    message: tooMany('Too many tracking requests. Please try again later.'),
+});
+
+const orderNumberFromBody = (req: Request) =>
+    typeof req.body?.orderNumber === 'string' && req.body.orderNumber.trim()
+        ? req.body.orderNumber.trim().toUpperCase()
+        : null;
+
+// FAILED lookups per order number: 5 / hour from any IP, so the phone number
+// on one order cannot be brute-forced. Successful lookups are not counted.
+export const trackOrderNumberLimiter = rateLimit({
+    ...common,
+    windowMs: 60 * 60 * 1000,
+    max: 5,
+    skipSuccessfulRequests: true,
+    keyGenerator: accountKey('track', orderNumberFromBody),
+    message: tooMany('Too many attempts for this order. Please try again later.'),
+});
