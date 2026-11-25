@@ -87,3 +87,11 @@ export async function insertOrder(fields: Record<string, any> = {}) {
         ...(fields.createdAt ? { orderDate: fields.createdAt } : {}),
     });
 }
+
+/** The 6-digit code from a password-reset email (the template renders one element per digit). */
+export function otpFromEmail(html: string): string {
+    const block = html.slice(html.indexOf('<!-- OTP Display -->'));
+    const digits = block.replace(/<[^>]*>/g, '').replace(/\D/g, '');
+    if (digits.length < 6) throw new Error('No OTP in email');
+    return digits.slice(0, 6);
+}

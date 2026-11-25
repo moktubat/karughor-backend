@@ -90,9 +90,6 @@ export const forgotPassword = async (req: Request, res: Response, next: NextFunc
         user.resetOTPExpiry = expiry;
         await user.save({ validateBeforeSave: false });
 
-        // Log OTP to console (visible in Render logs) until SMS is integrated
-        console.log(`🔐 [OTP] Phone: ${phone} | OTP: ${otp} | Expires: ${expiry.toISOString()}`);
-
         const emailSent = await sendMail({
             to: user.email,
             subject: '🔐 Your Karughor Password Reset OTP',
