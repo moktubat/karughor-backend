@@ -111,11 +111,11 @@ describe('Settings', () => {
         expect(res.body.data.settings.insideDhakaCharge).toBe(60);
     });
 
-    it('KNOWN DEFECT HIGH-07: accepts out-of-range values (negative tax percentage)', async () => {
+    // Was "KNOWN DEFECT HIGH-07: accepts out-of-range values" — fixed in HIGH-07.
+    it('rejects out-of-range values (negative tax percentage) with 400', async () => {
         const { token } = await createAdmin();
         const res = await request(app).put('/api/settings').set('Authorization', `Bearer ${token}`).send({ taxPercentage: -5 });
-        expect(res.status).toBe(200);
-        expect(res.body.data.settings.taxPercentage).toBe(-5);
+        expect(res.status).toBe(400);
     });
 });
 

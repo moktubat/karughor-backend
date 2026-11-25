@@ -73,7 +73,20 @@ export const createOrder = async (req: Request, res: Response, next: NextFunctio
         const [order] = await Order.create(
             [{
                 orderNumber,
-                customer: { userId: (req as any).user?._id || null, ...customer },
+                // Built field by field; userId comes ONLY from the authenticated
+                // user and is set last, so the body can never choose it (HIGH-07).
+                customer: {
+                    name: customer.name,
+                    phone: customer.phone,
+                    email: customer.email || undefined,
+                    address: {
+                        street: customer.address.street,
+                        area: customer.address.area,
+                        city: customer.address.city,
+                        deliveryLocation: customer.address.deliveryLocation,
+                    },
+                    userId: (req as any).user?._id || null,
+                },
                 items: orderItems,
                 subtotal,
                 deliveryCharge,
