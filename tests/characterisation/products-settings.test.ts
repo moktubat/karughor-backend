@@ -101,7 +101,7 @@ describe('Settings', () => {
 
     it('PUT requires an admin and saves the form the admin page sends (whole document round-trip)', async () => {
         const { token } = await createAdmin();
-        const current = (await request(app).get('/api/settings')).body.data.settings;
+        const current = (await request(app).get('/api/settings').set('Authorization', `Bearer ${token}`)).body.data.settings;
         expect((await request(app).put('/api/settings').send({ ...current, insideDhakaCharge: 60 })).status).toBe(401);
         const res = await request(app)
             .put('/api/settings')

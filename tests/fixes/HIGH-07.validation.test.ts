@@ -146,7 +146,7 @@ describe('Settings: strict ranges, extra keys stripped', () => {
 
     it('accepts the whole document the admin page round-trips, ignoring _id / timestamps / updatedBy', async () => {
         const { admin, token } = await createAdmin();
-        const current = (await request(app).get('/api/settings')).body.data.settings;
+        const current = (await request(app).get('/api/settings').set('Authorization', `Bearer ${token}`)).body.data.settings;
         const res = await request(app)
             .put('/api/settings')
             .set('Authorization', `Bearer ${token}`)
