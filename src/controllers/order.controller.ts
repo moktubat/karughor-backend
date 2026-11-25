@@ -107,9 +107,18 @@ export const getAllOrders = async (req: Request, res: Response, next: NextFuncti
 
 export const updateOrderStatus = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const { status, note } = req.body;
-        const order = await orderService.updateStatus(req.params.id, status, note);
+        const { status, note, restock } = req.body;
+        const order = await orderService.updateStatus(req.params.id, status, note, restock);
         successResponse(res, { order }, 'Order status updated');
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const restockReturnedOrder = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+        const order = await orderService.restockReturnedOrder(req.params.id, req.body.note);
+        successResponse(res, { order }, 'Stock restored');
     } catch (error) {
         next(error);
     }

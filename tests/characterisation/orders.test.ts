@@ -82,10 +82,12 @@ describe('POST /api/orders/guest — checkout', () => {
         expect(Array.isArray(res.body.error.details)).toBe(true);
     });
 
-    it('KNOWN DEFECT HIGH-06: a hidden (inactive) product can still be ordered by ID', async () => {
-        const p = await createProduct({ isActive: false });
+    // Was "KNOWN DEFECT HIGH-06: a hidden (inactive) product can still be ordered by ID" — fixed in HIGH-06.
+    it('refuses a hidden (inactive) product with 400 and leaves its stock alone', async () => {
+        const p = await createProduct({ isActive: false, stock: 3 });
         const res = await request(app).post('/api/orders/guest').send(orderPayload([{ productId: p.id, quantity: 1 }]));
-        expect(res.status).toBe(201);
+        expect(res.status).toBe(400);
+        expect((await Product.findById(p.id))!.stock).toBe(3);
     });
 });
 
@@ -192,38 +194,50 @@ describe('Admin order management', () => {
         expect(denied.status).toBe(401);
     });
 
+    // HIGH-05: an order now walks new → confirmed → shipped → delivered (it used
+    // to jump straight to delivered).
     it('updates status and sets timestamps (delivered → payment collected)', async () => {
         const { token } = await createAdmin();
         const order = await insertOrder();
-        const res = await request(app)
-            .patch(`/api/orders/${order.id}/status`)
-            .set('Authorization', `Bearer ${token}`)
-            .send({ status: 'delivered' });
-        expect(res.status).toBe(200);
-        expect(res.body.data.order.paymentStatus).toBe('collected');
-        expect(res.body.data.order.deliveredAt).toBeTruthy();
+        let res;
+        for (const status of ['confirmed', 'shipped', 'delivered']) {
+            res = await request(app)
+                .patch(`/api/orders/${order.id}/status`)
+                .set('Authorization', `Bearer ${token}`)
+                .send({ status });
+            expect(res.status, status).toBe(200);
+        }
+        expect(res!.body.data.order.paymentStatus).toBe('collected');
+        expect(res!.body.data.order.deliveredAt).toBeTruthy();
+        expect(res!.body.data.order.confirmedAt).toBeTruthy();
+        expect(res!.body.data.order.shippedAt).toBeTruthy();
     });
 
-    it('KNOWN DEFECT HIGH-05: any transition is allowed (delivered → new)', async () => {
+    // Was "KNOWN DEFECT HIGH-05: any transition is allowed (delivered → new)" — fixed in HIGH-05.
+    it('refuses an invalid transition (delivered → new) with 409', async () => {
         const { token } = await createAdmin();
         const order = await insertOrder({ status: 'delivered' });
         const res = await request(app)
             .patch(`/api/orders/admin/${order.id}/status`)
             .set('Authorization', `Bearer ${token}`)
             .send({ status: 'new' });
-        expect(res.status).toBe(200);
+        expect(res.status).toBe(409);
     });
 
-    it('KNOWN DEFECT HIGH-06: cancelling twice restocks twice', async () => {
+    // Was "KNOWN DEFECT HIGH-06: cancelling twice restocks twice" — fixed in HIGH-06.
+    it('cancelling twice restocks once (second attempt 409)', async () => {
         const { token } = await createAdmin();
         const p = await createProduct({ stock: 10 });
         const order = await insertOrder({ product: p });
+        const codes = [];
         for (let i = 0; i < 2; i++) {
-            await request(app)
+            const r = await request(app)
                 .patch(`/api/orders/${order.id}/status`)
                 .set('Authorization', `Bearer ${token}`)
                 .send({ status: 'cancelled' });
+            codes.push(r.status);
         }
-        expect((await Product.findById(p.id))!.stock).toBe(12);
+        expect(codes).toEqual([200, 409]);
+        expect((await Product.findById(p.id))!.stock).toBe(11);
     });
 });

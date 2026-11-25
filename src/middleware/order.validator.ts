@@ -30,3 +30,15 @@ export const trackOrderSchema = z.object({
     orderNumber: z.string().trim().toUpperCase().regex(/^ORD-\d{4,10}$/, 'Enter the order number, e.g. ORD-00012'),
     phone: z.string().trim().min(6, 'Enter the phone number used for the order').max(20).regex(/^[0-9+\-\s()]+$/, 'Invalid phone number'),
 });
+
+// Admin status change (HIGH-05). The service decides whether the move is
+// allowed; this only checks the shape. restock: for "returned" only (D-3).
+export const updateOrderStatusSchema = z.object({
+    status: z.enum(['new', 'confirmed', 'shipped', 'delivered', 'cancelled', 'returned']),
+    note: z.string().trim().max(500).optional(),
+    restock: z.boolean().optional(),
+});
+
+export const restockOrderSchema = z.object({
+    note: z.string().trim().max(500).optional(),
+});

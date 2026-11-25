@@ -1,11 +1,11 @@
 import mongoose from 'mongoose';
-import Order, { IOrder } from '../models/Order.model.js';
+import Order, { IOrder, OrderStatus, ORDER_TRANSITIONS } from '../models/Order.model.js';
 import Settings from '../models/Settings.model.js';
 import Counter from '../models/Counter.model.js';
 import { ApiError } from '../utils/ApiError.js';
 import { sendMail } from '../config/email.js';
 import { orderConfirmationTemplate } from '../utils/emailTemplates.js';
-import { reserveStock, restoreStock, LineItem } from './inventory.service.js';
+import { reserveStock, restoreOrderStock, LineItem } from './inventory.service.js';
 
 /**
  * Order business logic (HIGH-04). Controllers only translate HTTP <-> these
@@ -21,6 +21,24 @@ export type CheckoutCustomer = {
     email?: string;
     address: { street: string; area: string; city: string; deliveryLocation: 'inside_dhaka' | 'outside_dhaka' };
 };
+
+/**
+ * Runs `fn` in a MongoDB transaction and retries it on transient errors such
+ * as write conflicts between simultaneous checkouts (MED-19). Errors thrown by
+ * `fn` itself (e.g. ApiError) abort the transaction and are re-thrown.
+ */
+export async function runInTransaction<T>(fn: (session: mongoose.ClientSession) => Promise<T>): Promise<T> {
+    const session = await mongoose.startSession();
+    try {
+        let result!: T;
+        await session.withTransaction(async () => {
+            result = await fn(session);
+        });
+        return result;
+    } finally {
+        await session.endSession();
+    }
+}
 
 async function nextOrderNumber(session: mongoose.ClientSession): Promise<string> {
     const counter = await Counter.findOneAndUpdate(
@@ -38,14 +56,11 @@ export async function placeOrder(input: {
     userId?: mongoose.Types.ObjectId | null;
 }): Promise<IOrder> {
     const { customer, items, notes, userId } = input;
-    const session = await mongoose.startSession();
-    session.startTransaction();
-    let order: IOrder;
-    let lines: Awaited<ReturnType<typeof reserveStock>>;
-    let deliveryCharge: number;
-    let subtotal: number;
-    let total: number;
-    try {
+    let lines: Awaited<ReturnType<typeof reserveStock>> = [];
+    let deliveryCharge = 0;
+    let subtotal = 0;
+    let total = 0;
+    const order = await runInTransaction(async (session) => {
         const settings = await Settings.findOne().session(session);
         deliveryCharge =
             customer.address.deliveryLocation === 'inside_dhaka'
@@ -57,7 +72,7 @@ export async function placeOrder(input: {
         total = subtotal + deliveryCharge;
 
         const orderNumber = await nextOrderNumber(session);
-        [order] = await Order.create(
+        const [created] = await Order.create(
             [{
                 orderNumber,
                 // Built field by field; userId comes ONLY from the authenticated
@@ -84,13 +99,8 @@ export async function placeOrder(input: {
             }],
             { session },
         );
-        await session.commitTransaction();
-    } catch (error) {
-        await session.abortTransaction();
-        throw error;
-    } finally {
-        session.endSession();
-    }
+        return created;
+    });
 
     if (customer.email) {
         sendMail({
@@ -112,53 +122,115 @@ export async function placeOrder(input: {
     return order;
 }
 
-/** Customer cancellation: own orders only, new/confirmed, within the window. */
-export async function cancelByCustomer(orderId: string, userId: mongoose.Types.ObjectId): Promise<IOrder> {
-    const order = await Order.findById(orderId);
-    if (!order) throw new ApiError(404, 'Order not found');
+// ── Order lifecycle (HIGH-05, HIGH-06, LOW-14) ────────────────────────────────
 
-    // CRIT-02: account id only (no phone matching). A non-owner gets the same
-    // 404 as a missing order so the response does not confirm it exists.
-    const ownsById = !!order.customer.userId && order.customer.userId.toString() === userId.toString();
-    if (!ownsById) throw new ApiError(404, 'Order not found');
+const TIMESTAMP_FIELD: Partial<Record<OrderStatus, keyof IOrder>> = {
+    confirmed: 'confirmedAt',
+    shipped: 'shippedAt',
+    delivered: 'deliveredAt',
+    cancelled: 'cancelledAt',
+    returned: 'returnedAt',
+};
 
-    if (!['new', 'confirmed'].includes(order.status)) {
-        throw new ApiError(400, `Cannot cancel an order that is already "${order.status}". Please contact support.`);
-    }
-    const placedAt = new Date(order.orderDate || (order as any).createdAt).getTime();
-    if (Date.now() - placedAt > CANCEL_WINDOW_MS) {
-        throw new ApiError(400, 'Cancellation window has expired. Orders can only be cancelled within 60 minutes of placing.');
-    }
+export type TransitionOptions = {
+    note?: string;
+    /** Only for "returned": put the items back into stock (admin's choice, D-3). */
+    restock?: boolean;
+    /** Extra checks for the caller (e.g. customer ownership), run inside the transaction. */
+    guard?: (order: IOrder) => void;
+};
 
-    order.status = 'cancelled';
-    order.cancelledAt = new Date();
-    if (!order.statusHistory) order.statusHistory = [];
-    order.statusHistory.push({ status: 'cancelled', timestamp: new Date(), note: 'Cancelled by customer' });
-    await restoreStock(order.items);
-    await order.save();
-    return order;
+/**
+ * Moves an order to `to` if ORDER_TRANSITIONS allows it.
+ * - Same status or a disallowed move → 409, nothing changes.
+ * - The status is changed with a conditional update on the status we read, in
+ *   a transaction: of two simultaneous changes only one can succeed; the other
+ *   gets 409 (no duplicate cancellations, no duplicate history entries).
+ * - cancelled → stock restored; returned → restored only if `restock` is true.
+ *   Restoring is guarded by order.stockRestored, so it happens at most once.
+ */
+export async function transitionOrder(orderId: string, to: OrderStatus, opts: TransitionOptions = {}): Promise<IOrder> {
+    return runInTransaction(async (session) => {
+        const order = await Order.findById(orderId).session(session);
+        if (!order) throw new ApiError(404, 'Order not found');
+        opts.guard?.(order);
+
+        const from = order.status;
+        if (from === to) throw new ApiError(409, `Order is already "${to}"`);
+        if (!(ORDER_TRANSITIONS[from] ?? []).includes(to)) {
+            throw new ApiError(409, `Cannot change an order from "${from}" to "${to}"`);
+        }
+        if (opts.restock && to !== 'returned') throw new ApiError(400, 'restock is only valid for returns');
+
+        const now = new Date();
+        const $set: Record<string, unknown> = { status: to };
+        const tsField = TIMESTAMP_FIELD[to];
+        if (tsField) $set[tsField as string] = now;
+        if (to === 'delivered') $set.paymentStatus = 'collected';
+
+        const updated = await Order.findOneAndUpdate(
+            { _id: order._id, status: from },
+            { $set, $push: { statusHistory: { status: to, timestamp: now, note: opts.note } } },
+            { session, new: true },
+        );
+        if (!updated) throw new ApiError(409, 'This order was just changed by someone else. Please reload and try again.');
+
+        if (to === 'cancelled' || (to === 'returned' && opts.restock)) {
+            await recordRestock(updated, session, to === 'cancelled' ? 'Stock restored (cancellation)' : 'Stock restored (return)');
+        }
+        return (await Order.findById(order._id).session(session))!;
+    });
 }
 
-/** Admin status change. */
-export async function updateStatus(orderId: string, status: IOrder['status'], note?: string): Promise<IOrder> {
-    const order = await Order.findById(orderId);
-    if (!order) throw new ApiError(404, 'Order not found');
+async function recordRestock(order: IOrder, session: mongoose.ClientSession, note: string) {
+    const { restored, missingProducts } = await restoreOrderStock(order, session);
+    if (!restored) return false;
+    const detail = missingProducts.length ? `${note}; not restocked (product deleted): ${missingProducts.join(', ')}` : note;
+    await Order.updateOne(
+        { _id: order._id },
+        { $push: { statusHistory: { status: 'restocked', timestamp: new Date(), note: detail } } },
+        { session },
+    );
+    return true;
+}
 
-    order.status = status;
-    if (!order.statusHistory) order.statusHistory = [];
-    order.statusHistory.push({ status, timestamp: new Date(), note });
+/**
+ * LOW-14 / D-3: the admin decides after a return whether the goods go back to
+ * stock. Allowed once per order; 409 if the order is not returned or was
+ * already restocked.
+ */
+export async function restockReturnedOrder(orderId: string, note?: string): Promise<IOrder> {
+    return runInTransaction(async (session) => {
+        const order = await Order.findById(orderId).session(session);
+        if (!order) throw new ApiError(404, 'Order not found');
+        if (order.status !== 'returned') throw new ApiError(409, 'Only returned orders can be restocked');
+        const done = await recordRestock(order, session, note ? `Stock restored (return): ${note}` : 'Stock restored (return)');
+        if (!done) throw new ApiError(409, 'Stock for this order has already been restored');
+        return (await Order.findById(order._id).session(session))!;
+    });
+}
 
-    if (status === 'delivered') {
-        order.deliveredAt = new Date();
-        order.paymentStatus = 'collected';
-    } else if (status === 'confirmed') {
-        order.confirmedAt = new Date();
-    } else if (status === 'shipped') {
-        order.shippedAt = new Date();
-    } else if (status === 'cancelled') {
-        order.cancelledAt = new Date();
-        await restoreStock(order.items);
-    }
-    await order.save();
-    return order;
+/** Customer cancellation: own orders only, new/confirmed, within the window. */
+export async function cancelByCustomer(orderId: string, userId: mongoose.Types.ObjectId): Promise<IOrder> {
+    return transitionOrder(orderId, 'cancelled', {
+        note: 'Cancelled by customer',
+        guard: (order) => {
+            // CRIT-02: account id only (no phone matching). A non-owner gets the
+            // same 404 as a missing order so the response does not confirm it exists.
+            const ownsById = !!order.customer.userId && order.customer.userId.toString() === userId.toString();
+            if (!ownsById) throw new ApiError(404, 'Order not found');
+            if (!['new', 'confirmed'].includes(order.status)) {
+                throw new ApiError(400, `Cannot cancel an order that is already "${order.status}". Please contact support.`);
+            }
+            const placedAt = new Date(order.orderDate || (order as any).createdAt).getTime();
+            if (Date.now() - placedAt > CANCEL_WINDOW_MS) {
+                throw new ApiError(400, 'Cancellation window has expired. Orders can only be cancelled within 60 minutes of placing.');
+            }
+        },
+    });
+}
+
+/** Admin status change (validated by updateOrderStatusSchema). */
+export async function updateStatus(orderId: string, status: OrderStatus, note?: string, restock?: boolean): Promise<IOrder> {
+    return transitionOrder(orderId, status, { note, restock });
 }
