@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import User from '../models/User.model.js';
 import { ApiError } from '../utils/ApiError.js';
 import { successResponse } from '../utils/ApiResponse.js';
+import { toProfileUpdate } from '../middleware/profile.validator.js';
 
 // Get user profile
 export const getProfile = async (req: Request, res: Response, next: NextFunction) => {
@@ -19,11 +20,10 @@ export const getProfile = async (req: Request, res: Response, next: NextFunction
 // Update profile
 export const updateProfile = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const { fullName, email, address } = req.body;
-
+        // req.body is validated and stripped by updateUserProfileSchema (MED-08).
         const user = await User.findByIdAndUpdate(
             (req as any).user._id,
-            { fullName, email, address },
+            toProfileUpdate(req.body, ['address']),
             { new: true, runValidators: true }
         ).select('-password');
 

@@ -10,6 +10,7 @@ import {
 import { authenticateAdmin } from '../middleware/admin.middleware.js';
 import { validate } from '../middleware/validator.middleware.js';
 import { changePasswordSchema } from '../middleware/password.policy.js';
+import { updateAdminProfileSchema } from '../middleware/profile.validator.js';
 
 const router = express.Router();
 
@@ -19,7 +20,7 @@ router.get('/dashboard/stats', getDashboardStats);
 router.get('/revenue/stats', getRevenueStats);
 router.get('/stats', getAdminStats);
 router.get('/profile', getAdminProfile);
-router.put('/profile', updateAdminProfile);
+router.put('/profile', validate(updateAdminProfileSchema), updateAdminProfile);
 router.put('/profile/password', validate(changePasswordSchema), changeAdminPassword);
 
 export default router;
