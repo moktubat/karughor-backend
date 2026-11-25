@@ -105,3 +105,13 @@ describe('CRIT-01b order tracking', () => {
         expect((await track({ orderNumber: 'ORD-20000', phone: PII.phone }, ip)).status).toBe(429);
     });
 });
+
+describe('CRIT-01b legacy order numbers', () => {
+    it('tracks the 4-digit order numbers used by the first production orders (ORD-0001…)', async () => {
+        await insertOrder({ customer: { phone: '01911112222' } });
+        await Order.updateOne({}, { orderNumber: 'ORD-0003' });
+        const res = await track({ orderNumber: 'ORD-0003', phone: '01911112222' });
+        expect(res.status).toBe(200);
+        expect(res.body.data.order.orderNumber).toBe('ORD-0003');
+    });
+});
