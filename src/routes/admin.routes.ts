@@ -8,6 +8,8 @@ import {
     getAdminStats
 } from '../controllers/admin.controller.js';
 import { authenticateAdmin } from '../middleware/admin.middleware.js';
+import { validate } from '../middleware/validator.middleware.js';
+import { changePasswordSchema } from '../middleware/password.policy.js';
 
 const router = express.Router();
 
@@ -18,6 +20,6 @@ router.get('/revenue/stats', getRevenueStats);
 router.get('/stats', getAdminStats);
 router.get('/profile', getAdminProfile);
 router.put('/profile', updateAdminProfile);
-router.put('/profile/password', changeAdminPassword);
+router.put('/profile/password', validate(changePasswordSchema), changeAdminPassword);
 
 export default router;

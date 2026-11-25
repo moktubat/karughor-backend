@@ -49,10 +49,7 @@ export const changePassword = async (req: Request, res: Response, next: NextFunc
             return next(new ApiError(400, 'Current password and new password are required'));
         }
 
-        if (newPassword.length < 6) {
-            return next(new ApiError(400, 'New password must be at least 6 characters'));
-        }
-
+        // Strength rules: changePasswordSchema (MED-04), applied in user.routes.ts.
         // Prevent using same password again
         if (currentPassword === newPassword) {
             return next(new ApiError(400, 'New password must be different from current password'));
