@@ -10,6 +10,22 @@ const TEXT_DARK = '#0B0F0E';
 const TEXT_MUTED = '#818B9C';
 const BORDER_COLOR = '#E4E9EE';
 
+// ── MED-05: every value that reaches an email is HTML-escaped ────────────────
+// Names, addresses, notes and product names come from customers or admins; an
+// unescaped "<a href=…>" in a name would render as a link in the email.
+const HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+export const escapeHtml = (value: unknown): string => String(value ?? '').replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
+
+/** Returns a copy with every string (at any depth) HTML-escaped; numbers etc. unchanged. */
+export const escapeDeep = <T>(value: T): T => {
+    if (typeof value === 'string') return escapeHtml(value) as unknown as T;
+    if (Array.isArray(value)) return value.map(escapeDeep) as unknown as T;
+    if (value && typeof value === 'object' && !(value instanceof Date)) {
+        return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, escapeDeep(v)])) as T;
+    }
+    return value;
+};
+
 // Shared wrapper layout
 const wrapper = (content: string) => `
 <!DOCTYPE html>
@@ -81,7 +97,8 @@ export interface WelcomeEmailData {
     email: string;
 }
 
-export const welcomeEmailTemplate = ({ fullName, phone }: WelcomeEmailData): string => {
+export const welcomeEmailTemplate = (input: WelcomeEmailData): string => {
+    const { fullName, phone } = escapeDeep(input);
     const content = `
     <h2 style="margin:0 0 8px;color:${TEXT_DARK};font-size:22px;font-weight:700;">
       Welcome to Karughor! 🎉
@@ -162,7 +179,7 @@ export const orderConfirmationTemplate = (data: OrderEmailData): string => {
     const {
         customerName, orderNumber, items, subtotal,
         deliveryCharge, total, deliveryLocation, address, customerNotes
-    } = data;
+    } = escapeDeep(data);
 
     const itemRows = items.map(item => `
     <tr style="border-bottom:1px solid ${BORDER_COLOR};">
@@ -264,11 +281,8 @@ export interface OtpEmailData {
     expiresInMinutes?: number;
 }
 
-export const forgotPasswordEmailTemplate = ({
-    fullName,
-    otp,
-    expiresInMinutes = 15,
-}: OtpEmailData): string => {
+export const forgotPasswordEmailTemplate = (input: OtpEmailData): string => {
+    const { fullName, otp, expiresInMinutes = 15, } = escapeDeep(input);
     const otpDigits = otp.split('').map(d =>
         `<span style="display:inline-block;width:42px;height:52px;line-height:52px;text-align:center;background:${BG_COLOR};border:2px solid ${BORDER_COLOR};border-radius:8px;font-size:24px;font-weight:700;color:${TEXT_DARK};margin:0 4px;">${d}</span>`
     ).join('');
