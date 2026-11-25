@@ -156,15 +156,11 @@ export const getUserOrders = async (req: Request, res: Response, next: NextFunct
     try {
         const { page = 1, limit = 50 } = req.query as any;
         const user = (req as any).user;
-        const userId = user._id;
-        const userPhone: string | undefined = user.phone;
-
-        const orConditions: any[] = [{ 'customer.userId': userId }];
-        if (userPhone) {
-            orConditions.push({ 'customer.phone': userPhone });
-        }
-
-        const query = { $or: orConditions };
+        // CRIT-02: ownership is the account id only. Matching on the (unverified)
+        // phone number let anyone who registered someone else's number see their
+        // guest orders. Guest orders can be linked later via a verified-phone claim
+        // flow (CRIT-04).
+        const query = { 'customer.userId': user._id };
 
         const [orders, total] = await Promise.all([
             Order.find(query)
@@ -195,15 +191,12 @@ export const cancelOrderByUser = async (req: Request, res: Response, next: NextF
 
         if (!order) throw new ApiError(404, 'Order not found');
 
+        // CRIT-02: account id only (no phone matching). A non-owner gets the same
+        // 404 as a missing order so the response does not confirm it exists.
         const ownsById =
-            order.customer.userId &&
+            !!order.customer.userId &&
             order.customer.userId.toString() === user._id.toString();
-        const ownsByPhone =
-            user.phone && order.customer.phone === user.phone;
-
-        if (!ownsById && !ownsByPhone) {
-            throw new ApiError(403, 'You are not authorised to cancel this order');
-        }
+        if (!ownsById) throw new ApiError(404, 'Order not found');
 
         if (!['new', 'confirmed'].includes(order.status)) {
             throw new ApiError(

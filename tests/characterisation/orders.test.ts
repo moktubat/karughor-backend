@@ -129,11 +129,12 @@ describe('GET /api/orders/my-orders', () => {
         expect(res.body.data.pagination.total).toBe(1);
     });
 
-    it('KNOWN DEFECT CRIT-02: also returns guest orders that merely share the user’s (unverified) phone', async () => {
+    // Was "KNOWN DEFECT CRIT-02: also returns guest orders that merely share the phone" — fixed in CRIT-02.
+    it('does not return guest orders that merely share the user’s phone', async () => {
         const { user, token } = await createUser();
         await insertOrder({ customer: { phone: user.phone } }); // guest order, no userId
         const res = await request(app).get('/api/orders/my-orders').set('Authorization', `Bearer ${token}`);
-        expect(res.body.data.orders).toHaveLength(1);
+        expect(res.body.data.orders).toHaveLength(0);
     });
 });
 
@@ -162,18 +163,20 @@ describe('PATCH /api/orders/:id/cancel — customer cancel', () => {
         expect(res.status).toBe(400);
     });
 
-    it('refuses another user’s order with 403', async () => {
+    // Was 403; CRIT-02 returns the same 404 as a missing order.
+    it('refuses another user’s order with 404', async () => {
         const { token } = await createUser();
         const order = await insertOrder();
         const res = await request(app).patch(`/api/orders/${order.id}/cancel`).set('Authorization', `Bearer ${token}`);
-        expect(res.status).toBe(403);
+        expect(res.status).toBe(404);
     });
 
-    it('KNOWN DEFECT CRIT-02: allows cancelling a guest order that merely shares the user’s phone', async () => {
+    // Was "KNOWN DEFECT CRIT-02: allows cancelling a guest order that shares the phone" — fixed in CRIT-02.
+    it('refuses to cancel a guest order that merely shares the user’s phone (404)', async () => {
         const { user, token } = await createUser();
         const order = await insertOrder({ customer: { phone: user.phone } });
         const res = await request(app).patch(`/api/orders/${order.id}/cancel`).set('Authorization', `Bearer ${token}`);
-        expect(res.status).toBe(200);
+        expect(res.status).toBe(404);
     });
 });
 
