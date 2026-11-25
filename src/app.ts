@@ -12,6 +12,13 @@ import { generalLimiter } from './middleware/rateLimit.middleware.js';
 // tests can import it. Process start-up lives in server.ts.
 const app = express();
 
+// HIGH-01: Render terminates TLS in front of the app, so the socket address is
+// the proxy. Trust exactly that many hops (default 1) so req.ip — used by every
+// rate limiter — is the visitor. Never `true`: that would let clients spoof
+// their IP with X-Forwarded-For.
+const trustHops = Number.parseInt(process.env.TRUST_PROXY_HOPS ?? '1', 10);
+app.set('trust proxy', Number.isInteger(trustHops) && trustHops >= 0 ? trustHops : 1);
+
 app.use(helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },
     contentSecurityPolicy: {

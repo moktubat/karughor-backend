@@ -69,7 +69,13 @@ vi.mock('../../src/config/multer.js', async () => {
 // a dedicated file that unmocks this module (added with HIGH-01).
 vi.mock('../../src/middleware/rateLimit.middleware.js', () => {
     const pass = (_req: unknown, _res: unknown, next: () => void) => next();
-    return { generalLimiter: pass, authLimiter: pass, otpLimiter: pass };
+    return {
+        generalLimiter: pass, authLimiter: pass, otpLimiter: pass,
+        userLoginAccountLimiter: pass, adminLoginAccountLimiter: pass,
+        forgotPasswordAccountLimiter: pass, resetPasswordAccountLimiter: pass,
+        trackOrderIpLimiter: pass, trackOrderNumberLimiter: pass,
+        normalisePhoneKey: (p: unknown) => (typeof p === 'string' ? p.replace(/D/g, '') : null),
+    };
 });
 
 // The error middleware logs every handled error with console.error. Keep test
