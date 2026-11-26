@@ -240,11 +240,15 @@ export const toggleProductStatus = async (req: Request, res: Response, next: Nex
 
 export const getLowStockProducts = async (req: Request, res: Response, next: NextFunction) => {
     try {
+        // Every product at or below its own threshold, INCLUDING out-of-stock
+        // ones (HIGH-08). Each item carries isLowStock / isOutOfStock. The
+        // dashboard's lowStockProducts count is unchanged (stock > 0).
         const products = await Product.find({
             $expr: { $lte: ['$stock', '$lowStockThreshold'] },
-            stock: { $gt: 0 },
         }).sort({ stock: 1 });
-        successResponse(res, { products });
+        successResponse(res, {
+            products: products.map((p) => p.toObject({ virtuals: true })),
+        });
     } catch (error) {
         next(error);
     }
