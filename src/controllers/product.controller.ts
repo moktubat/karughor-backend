@@ -4,6 +4,7 @@ import { ApiError } from '../utils/ApiError.js';
 import { successResponse } from '../utils/ApiResponse.js';
 import cloudinary from '../config/cloudinary.js';
 import Category from '../models/Category.model.js';
+import { escapeRegex, MAX_SEARCH_LENGTH, oneOf, paginationMeta, parsePagination, searchRegex } from '../utils/query.js';
 
 function extractUploadedUrls(files: Express.Multer.File[] | undefined): string[] {
     if (!files || files.length === 0) return [];
@@ -44,77 +45,108 @@ function parseExistingImages(raw: any): string[] {
     return [];
 }
 
-const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 function extractPublicId(url: string): string | null {
     const m = url.match(/\/upload\/(?:v\d+\/)?(.+?)(?:\.[^./]+)?$/);
     return m ? m[1] : null;
 }
 
-// ── FIX: use successResponse like every other controller ──────────────────────
+/** Category filter from a slug or a name; every part is escaped (unchanged behaviour). */
+async function categoryFilter(raw: unknown) {
+    if (typeof raw !== 'string' || !raw.trim()) return undefined;
+    const categoryParam = raw.trim().slice(0, MAX_SEARCH_LENGTH);
+    const categoryDoc = await Category.findOne({ slug: categoryParam.toLowerCase() });
+    if (categoryDoc) {
+        const name = categoryDoc.name;
+        const variants = [...new Set([
+            name,
+            name.replace(/&/g, 'and'),
+            name.replace(/\band\b/gi, '&'),
+        ])].map(escapeRegex);
+        return { $regex: new RegExp(`^(${variants.join('|')})$`, 'i') };
+    }
+    const readable = categoryParam.replace(/-/g, ' ');
+    return { $regex: new RegExp(`^(${escapeRegex(categoryParam)}|${escapeRegex(readable)})$`, 'i') };
+}
+
+const SORTS: Record<string, Record<string, 1 | -1>> = {
+    price: { price: 1 },
+    '-price': { price: -1 },
+    '-createdAt': { createdAt: -1 },
+};
+
+/**
+ * Public catalogue (HIGH-13): active products only (the old `?admin` flag is
+ * ignored), literal search of at most 100 characters, 1–100 items per page,
+ * sort from an allow-list. Admins use GET /products/admin/all (HIGH-12).
+ */
 export const getAllProducts = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const page = parseInt(req.query.page as string) || 1;
-        const limit = parseInt(req.query.limit as string) || 12;
-        const skip = (page - 1) * limit;
-        const filter: any = {};
+        const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 12, maxLimit: 100 });
+        const filter: any = { isActive: true };
 
-        if (req.query.category) {
-            const categoryParam = req.query.category as string;
+        const category = await categoryFilter(req.query.category);
+        if (category) filter.category = category;
 
-            const categoryDoc = await Category.findOne({
-                slug: categoryParam.toLowerCase(),
-            });
+        const search = searchRegex(req.query.search);
+        if (search) filter.name = search;
 
-            if (categoryDoc) {
-                const name = categoryDoc.name;
-                const variants = [...new Set([
-                    name,
-                    name.replace(/&/g, 'and'),
-                    name.replace(/\band\b/gi, '&'),
-                ])].map(escapeRegex);
-                filter.category = {
-                    $regex: new RegExp(`^(${variants.join('|')})$`, 'i'),
-                };
-            } else {
-                const readable = categoryParam.replace(/-/g, ' ');
-                filter.category = {
-                    $regex: new RegExp(
-                        `^(${escapeRegex(categoryParam)}|${escapeRegex(readable)})$`,
-                        'i'
-                    ),
-                };
-            }
-        }
-
-        if (req.query.search) {
-            filter.name = { $regex: req.query.search, $options: 'i' };
-        }
-
-        if (!req.query.admin) filter.isActive = true;
-
-        let sort: any = { createdAt: -1 };
-        if (req.query.sort === 'price') sort = { price: 1 };
-        else if (req.query.sort === '-price') sort = { price: -1 };
+        const sort = SORTS[req.query.sort as string] ?? { createdAt: -1 };
 
         const [products, total] = await Promise.all([
             Product.find(filter).sort(sort).skip(skip).limit(limit),
             Product.countDocuments(filter),
         ]);
 
+        successResponse(res, { products, pagination: paginationMeta(page, limit, total) });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * Admin product list (HIGH-12): hidden products included, server-side
+ * pagination (1–200), literal search on name or category,
+ * `status=active|hidden|all` and a category filter. `counts` feeds the
+ * Active / Hidden / All filter.
+ */
+export const getAdminProducts = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+        const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 20, maxLimit: 200 });
+        const status = oneOf(req.query.status, ['active', 'hidden', 'all'] as const) ?? 'all';
+
+        const base: any = {};
+        const category = await categoryFilter(req.query.category);
+        if (category) base.category = category;
+        const search = searchRegex(req.query.search);
+        if (search) base.$or = [{ name: search }, { category: search }];
+
+        const filter: any = { ...base };
+        if (status === 'active') filter.isActive = true;
+        if (status === 'hidden') filter.isActive = false;
+
+        const [products, total, all, active] = await Promise.all([
+            Product.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+            Product.countDocuments(filter),
+            Product.countDocuments(base),
+            Product.countDocuments({ ...base, isActive: true }),
+        ]);
+
         successResponse(res, {
             products,
-            pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+            pagination: paginationMeta(page, limit, total),
+            counts: { all, active, hidden: all - active },
         });
     } catch (error) {
         next(error);
     }
 };
 
+/** Hidden products are "not found" to the public; admins still get them (D-10). */
 export const getProductById = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const product = await Product.findById(req.params.id);
-        if (!product) throw new ApiError(404, 'Product not found');
+        const isAdmin = Boolean((req as any).admin);
+        if (!product || (!product.isActive && !isAdmin)) throw new ApiError(404, 'Product not found');
         successResponse(res, { product });
     } catch (error) {
         next(error);

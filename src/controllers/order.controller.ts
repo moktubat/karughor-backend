@@ -1,7 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import { createHash, timingSafeEqual } from 'crypto';
 import { normalisePhone } from '../utils/phone.js';
-import Order from '../models/Order.model.js';
+import Order, { ORDER_STATUSES } from '../models/Order.model.js';
+import { oneOf, paginationMeta, parsePagination, searchRegex } from '../utils/query.js';
 import { ApiError } from '../utils/ApiError.js';
 import { successResponse } from '../utils/ApiResponse.js';
 import * as orderService from '../services/order.service.js';
@@ -33,7 +34,7 @@ export const getOrderById = async (req: Request, res: Response, next: NextFuncti
 
 export const getUserOrders = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const { page = 1, limit = 50 } = req.query as any;
+        const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 50, maxLimit: 100 });
         const user = (req as any).user;
         // CRIT-02: ownership is the account id only. Matching on the (unverified)
         // phone number let anyone who registered someone else's number see their
@@ -42,22 +43,11 @@ export const getUserOrders = async (req: Request, res: Response, next: NextFunct
         const query = { 'customer.userId': user._id };
 
         const [orders, total] = await Promise.all([
-            Order.find(query)
-                .sort({ createdAt: -1 })
-                .limit(Number(limit))
-                .skip((Number(page) - 1) * Number(limit)),
+            Order.find(query).sort({ createdAt: -1 }).limit(limit).skip(skip),
             Order.countDocuments(query),
         ]);
 
-        successResponse(res, {
-            orders,
-            pagination: {
-                page: Number(page),
-                limit: Number(limit),
-                total,
-                pages: Math.ceil(total / Number(limit)),
-            },
-        });
+        successResponse(res, { orders, pagination: paginationMeta(page, limit, total) });
     } catch (error) {
         next(error);
     }
@@ -72,34 +62,35 @@ export const cancelOrderByUser = async (req: Request, res: Response, next: NextF
     }
 };
 
+/**
+ * Admin order list (HIGH-13): literal search of at most 100 characters,
+ * status from the allow-list, bounded page size. The cap stays at 1000 while
+ * the admin pages still download whole collections; MED-20 lowers it.
+ */
+export const ADMIN_ORDERS_MAX_LIMIT = 1000;
+
 export const getAllOrders = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const { page = 1, limit = 20, status, search } = req.query as any;
+        const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 20, maxLimit: ADMIN_ORDERS_MAX_LIMIT });
         const query: any = {};
-        if (status && status !== 'all') query.status = status;
+        const status = oneOf(req.query.status, ORDER_STATUSES);
+        if (req.query.status !== undefined && req.query.status !== 'all' && !status) {
+            throw new ApiError(400, 'Invalid status');
+        }
+        if (status) query.status = status;
+        const search = searchRegex(req.query.search);
         if (search) {
             query.$or = [
-                { orderNumber: { $regex: search, $options: 'i' } },
-                { 'customer.name': { $regex: search, $options: 'i' } },
-                { 'customer.phone': { $regex: search, $options: 'i' } },
+                { orderNumber: search },
+                { 'customer.name': search },
+                { 'customer.phone': search },
             ];
         }
         const [orders, total] = await Promise.all([
-            Order.find(query)
-                .sort({ createdAt: -1 })
-                .limit(Number(limit))
-                .skip((Number(page) - 1) * Number(limit)),
+            Order.find(query).sort({ createdAt: -1 }).limit(limit).skip(skip),
             Order.countDocuments(query),
         ]);
-        successResponse(res, {
-            orders,
-            pagination: {
-                page: Number(page),
-                limit: Number(limit),
-                total,
-                pages: Math.ceil(total / Number(limit)),
-            },
-        });
+        successResponse(res, { orders, pagination: paginationMeta(page, limit, total) });
     } catch (error) {
         next(error);
     }

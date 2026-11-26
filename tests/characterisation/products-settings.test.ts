@@ -23,10 +23,12 @@ describe('GET /api/products', () => {
         expect(res.body.data.pagination).toMatchObject({ page: 1, limit: 12, total: 1 });
     });
 
-    it('KNOWN DEFECT HIGH-13: ?admin=1 shows hidden products to anyone', async () => {
+    // Was "KNOWN DEFECT HIGH-13: ?admin=1 shows hidden products to anyone" — fixed in HIGH-13.
+    it('ignores ?admin=1: hidden products stay hidden', async () => {
         await createProduct({ name: 'Hidden', isActive: false });
         const res = await request(app).get('/api/products?admin=1');
-        expect(res.body.data.products).toHaveLength(1);
+        expect(res.status).toBe(200);
+        expect(res.body.data.products).toHaveLength(0);
     });
 
     it('returns a product by id and 404 for an unknown id', async () => {
