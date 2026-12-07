@@ -19,7 +19,7 @@ export const createProductSchema = z.object({
     stock: z.coerce.number().int('Stock must be a whole number').min(0, 'Stock cannot be negative'),
     lowStockThreshold: z.coerce.number().int().min(0).default(10),
     isActive: booleanField.default(true),
-    specifications: z.record(z.string()).optional(),
+    specifications: z.record(z.string(), z.string()).optional(),
     inTheBox: z.array(z.string()).optional(),
     systemRequirements: z.array(z.string()).optional()
 });
@@ -34,7 +34,7 @@ export const updateProductSchema = z.object({
     stock: z.coerce.number().int('Stock must be a whole number').min(0, 'Stock cannot be negative').optional(),
     lowStockThreshold: z.coerce.number().int().min(0).optional(),
     isActive: booleanField.optional(),
-    specifications: z.record(z.string()).optional(),
+    specifications: z.record(z.string(), z.string()).optional(),
     inTheBox: z.array(z.string()).optional(),
     systemRequirements: z.array(z.string()).optional(),
     // URLs of images to keep, sent by the admin form as a JSON string.

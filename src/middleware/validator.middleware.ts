@@ -1,4 +1,4 @@
-import { ZodError, ZodSchema } from 'zod';
+import { ZodError, ZodType } from 'zod';
 import { Request, Response, NextFunction } from 'express';
 
 /**
@@ -7,7 +7,7 @@ import { Request, Response, NextFunction } from 'express';
  * controllers only ever see fields the schema explicitly allows; coercions and
  * defaults declared in the schema are applied too.
  */
-export const validate = (schema: ZodSchema<any>) => {
+export const validate = (schema: ZodType) => {
     return (req: Request, res: Response, next: NextFunction) => {
         const result = schema.safeParse(req.body ?? {});
         if (result.success) {
@@ -22,7 +22,8 @@ export const validate = (schema: ZodSchema<any>) => {
 };
 
 const formatZodError = (error: ZodError) =>
-    error.errors.map((err) => ({
+    // zod 4: `issues` (zod 3's `errors` alias is gone). Same response shape.
+    error.issues.map((err) => ({
         field: err.path.join('.'),
         message: err.message,
     }));
