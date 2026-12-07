@@ -4,6 +4,7 @@ import Order from '../models/Order.model.js';
 import Product from '../models/Product.model.js';
 import { ApiError } from '../utils/ApiError.js';
 import { successResponse } from '../utils/ApiResponse.js';
+import { toProfileUpdate } from '../middleware/profile.validator.js';
 
 export const getDashboardStats = async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -122,11 +123,11 @@ export const getAdminProfile = async (req: Request, res: Response, next: NextFun
 
 export const updateAdminProfile = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const { fullName, phone, storeInfo } = req.body;
+        // req.body is validated and stripped by updateAdminProfileSchema (MED-08).
         const admin = await Admin.findByIdAndUpdate(
             (req as any).admin._id,
-            { fullName, phone, storeInfo },
-            { new: true }
+            toProfileUpdate(req.body, ['storeInfo']),
+            { new: true, runValidators: true }
         ).select('-password');
         successResponse(res, { admin }, 'Profile updated successfully');
     } catch (error) {

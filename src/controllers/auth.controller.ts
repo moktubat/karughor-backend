@@ -1,5 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
-import crypto from 'crypto';
+import {
+    generateOtp, hashOtp, verifyOtp, OTP_MAX_ATTEMPTS, OTP_RESEND_COOLDOWN_MS, OTP_TTL_MS,
+} from '../services/otp.service.js';
 import User, { IUser } from '../models/User.model.js';
 import Admin, { IAdmin } from '../models/Admin.model.js';
 import { generateToken } from '../config/jwt.js';
@@ -67,56 +69,61 @@ export const login = async (req: Request, res: Response, next: NextFunction) => 
     }
 };
 
+// ── Password reset (HIGH-03, MED-03) ──────────────────────────────────────────
+// - One generic response for every phone (registered or not, with or without
+//   an email), so the endpoint cannot be used to discover accounts.
+// - The email is sent without awaiting it, so response time does not depend on
+//   whether an account exists.
+// - Codes are stored as an account-bound HMAC, expire after 10 minutes, can be
+//   re-requested after 60 s, and are invalidated after 5 wrong attempts.
+
+const FORGOT_PASSWORD_MESSAGE =
+    "If this phone number belongs to an account with an email address, we've sent a 6-digit code to that email. It expires in 10 minutes.";
+const INVALID_CODE_MESSAGE = 'Invalid or expired code. Please request a new one.';
+
+const clearResetCode = (userId: unknown) =>
+    User.updateOne({ _id: userId }, { $unset: { resetOTP: 1, resetOTPExpiry: 1, resetOTPSentAt: 1 }, $set: { resetOTPAttempts: 0 } });
+
 export const forgotPassword = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const { phone } = req.body;
-        if (!phone) return next(new ApiError(400, 'Phone number is required'));
+        const { phone } = req.body as { phone: string };
+        const user = await User.findOne({ phone }).select('+resetOTPSentAt +email');
 
-        const user = await User.findOne({ phone }).select('+resetOTP +resetOTPExpiry +email');
+        const inCooldown = !!user?.resetOTPSentAt && Date.now() - user.resetOTPSentAt.getTime() < OTP_RESEND_COOLDOWN_MS;
 
-        // Always return same message to prevent phone enumeration
-        if (!user) {
-            return successResponse(res, null, 'If this phone is registered, an OTP will be sent to your email.');
+        if (user && user.email && user.isActive && !inCooldown) {
+            const code = generateOtp();
+            await User.updateOne(
+                { _id: user._id },
+                {
+                    $set: {
+                        resetOTP: hashOtp('password-reset', user._id.toString(), code),
+                        resetOTPExpiry: new Date(Date.now() + OTP_TTL_MS),
+                        resetOTPAttempts: 0,
+                        resetOTPSentAt: new Date(),
+                    },
+                },
+            );
+            sendMail({
+                to: user.email,
+                subject: '🔐 Your Karughor Password Reset OTP',
+                html: forgotPasswordEmailTemplate({
+                    fullName: user.fullName,
+                    phone: user.phone,
+                    otp: code,
+                    expiresInMinutes: OTP_TTL_MS / 60000,
+                }),
+            })
+                .then(async (sent) => {
+                    if (!sent) {
+                        console.error('[auth] password-reset email could not be sent');
+                        await clearResetCode(user._id);
+                    }
+                })
+                .catch(() => undefined);
         }
 
-        if (!user.email) {
-            return next(new ApiError(400, 'No email address found for this account. Please contact support to reset your password.'));
-        }
-
-        const otp = crypto.randomInt(100000, 999999).toString();
-        const expiry = new Date(Date.now() + 15 * 60 * 1000);
-
-        user.resetOTP = otp;
-        user.resetOTPExpiry = expiry;
-        await user.save({ validateBeforeSave: false });
-
-        // Log OTP to console (visible in Render logs) until SMS is integrated
-        console.log(`🔐 [OTP] Phone: ${phone} | OTP: ${otp} | Expires: ${expiry.toISOString()}`);
-
-        const emailSent = await sendMail({
-            to: user.email,
-            subject: '🔐 Your Karughor Password Reset OTP',
-            html: forgotPasswordEmailTemplate({
-                fullName: user.fullName,
-                phone,
-                otp,
-                expiresInMinutes: 15,
-            }),
-        });
-
-        if (!emailSent) {
-            // Clear OTP so user can retry
-            user.resetOTP = undefined;
-            user.resetOTPExpiry = undefined;
-            await user.save({ validateBeforeSave: false });
-            return next(new ApiError(500, 'Failed to send OTP email. Please try again.'));
-        }
-
-        // Mask email for privacy: a***@gmail.com
-        const [localPart, domain] = user.email.split('@');
-        const maskedEmail = `${localPart[0]}***@${domain}`;
-
-        return successResponse(res, { maskedEmail }, `OTP sent to ${maskedEmail}`);
+        return successResponse(res, null, FORGOT_PASSWORD_MESSAGE);
     } catch (err) {
         next(err);
     }
@@ -124,28 +131,35 @@ export const forgotPassword = async (req: Request, res: Response, next: NextFunc
 
 export const resetPassword = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const { phone, otp, newPassword } = req.body;
+        const { phone, otp, newPassword } = req.body as { phone: string; otp: string; newPassword: string };
+        const found = await User.findOne({ phone }).select('_id');
+        if (!found) throw new ApiError(400, INVALID_CODE_MESSAGE);
 
-        if (!phone || !otp || !newPassword) {
-            return next(new ApiError(400, 'Phone, OTP, and new password are required'));
-        }
-        if (newPassword.length < 6) {
-            return next(new ApiError(400, 'Password must be at least 6 characters'));
-        }
+        // Reserve one attempt atomically, so parallel guesses cannot exceed the limit.
+        const reserved = await User.findOneAndUpdate(
+            {
+                _id: found._id,
+                resetOTP: { $exists: true },
+                resetOTPExpiry: { $gt: new Date() },
+                resetOTPAttempts: { $lt: OTP_MAX_ATTEMPTS },
+            },
+            { $inc: { resetOTPAttempts: 1 } },
+            { new: true, projection: { _id: 1 } },
+        );
+        if (!reserved) throw new ApiError(400, INVALID_CODE_MESSAGE);
+        const user = await User.findById(reserved._id).select('+resetOTP +resetOTPAttempts +password');
+        if (!user) throw new ApiError(400, INVALID_CODE_MESSAGE);
 
-        const user = await User.findOne({ phone }).select('+resetOTP +resetOTPExpiry +password');
-        if (!user) return next(new ApiError(400, 'Invalid OTP or phone number'));
-
-        if (!user.resetOTP || user.resetOTP !== otp) {
-            return next(new ApiError(400, 'Invalid OTP'));
-        }
-        if (!user.resetOTPExpiry || user.resetOTPExpiry < new Date()) {
-            return next(new ApiError(400, 'OTP has expired. Please request a new one.'));
+        if (!verifyOtp('password-reset', user._id.toString(), otp, user.resetOTP)) {
+            if ((user.resetOTPAttempts ?? 0) >= OTP_MAX_ATTEMPTS) await clearResetCode(user._id);
+            throw new ApiError(400, INVALID_CODE_MESSAGE);
         }
 
         user.password = newPassword;
         user.resetOTP = undefined;
         user.resetOTPExpiry = undefined;
+        user.resetOTPSentAt = undefined;
+        user.resetOTPAttempts = 0;
         await user.save();
 
         return successResponse(res, null, 'Password reset successfully. You can now log in.');

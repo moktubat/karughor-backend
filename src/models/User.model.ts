@@ -16,8 +16,11 @@ export interface IUser extends Document {
     isGuest: boolean;
     wishlist: mongoose.Types.ObjectId[];
     isActive: boolean;
+    /** HMAC of the current reset code (never the code itself) — HIGH-03 */
     resetOTP?: string;
     resetOTPExpiry?: Date;
+    resetOTPAttempts?: number;
+    resetOTPSentAt?: Date;
     comparePassword(candidatePassword: string): Promise<boolean>;
 }
 
@@ -38,7 +41,9 @@ const userSchema: Schema<IUser> = new Schema(
         wishlist: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Product' }],
         isActive: { type: Boolean, default: true },
         resetOTP: { type: String, select: false },
-        resetOTPExpiry: { type: Date, select: false }
+        resetOTPExpiry: { type: Date, select: false },
+        resetOTPAttempts: { type: Number, select: false, default: 0 },
+        resetOTPSentAt: { type: Date, select: false }
     },
     { timestamps: true }
 );

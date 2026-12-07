@@ -1,4 +1,5 @@
 import jwt, { SignOptions, Secret } from 'jsonwebtoken';
+import { ApiError } from '../utils/ApiError.js';
 
 interface Payload {
     [key: string]: any;
@@ -20,6 +21,7 @@ export const verifyToken = (token: string): Payload => {
     try {
         return jwt.verify(token, JWT_SECRET) as Payload;
     } catch (error) {
-        throw new Error('Invalid token');
+        // 401, not a plain Error (which the error handler would turn into a 500) — MED-06.
+        throw new ApiError(401, 'Invalid or expired token');
     }
 };

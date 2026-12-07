@@ -1,6 +1,7 @@
 import multer from 'multer';
 import { CloudinaryStorage } from 'multer-storage-cloudinary';
 import cloudinary from './cloudinary.js';
+import { ApiError } from '../utils/ApiError.js';
  
 const storage = new CloudinaryStorage({
     cloudinary,
@@ -30,7 +31,7 @@ const fileFilter = (
     if (mimetype && extname) {
         cb(null, true);
     } else {
-        cb(new Error('Only image files are allowed'));
+        cb(new ApiError(400, 'Only image files are allowed'));
     }
 };
  

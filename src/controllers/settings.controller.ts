@@ -11,6 +11,12 @@ export const getSettings = async (req: Request, res: Response, next: NextFunctio
             settings = await Settings.create({});
         }
 
+        // LOW-25: visitors only need what the storefront shows or enforces.
+        // The full document (auto-cancel, updatedBy, timestamps) is for admins.
+        if (!(req as any).admin) {
+            const { codEnabled, maxCodAmount, insideDhakaCharge, outsideDhakaCharge, taxPercentage } = settings;
+            return successResponse(res, { settings: { codEnabled, maxCodAmount, insideDhakaCharge, outsideDhakaCharge, taxPercentage } });
+        }
         successResponse(res, { settings });
     } catch (error) {
         next(error);
